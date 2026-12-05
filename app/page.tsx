@@ -1,4 +1,5 @@
 import { clienteServidor } from '@/lib/supabase';
+import { clasificarGP } from '@/lib/puntaje';
 
 export const revalidate = 60;
 
@@ -65,8 +66,9 @@ function CabeceraMedallero() {
 
 export default async function Clasificacion({
   searchParams,
-}: { searchParams: Promise<{ tabla?: string; tipo?: string }> }) {
-  const { tabla, tipo } = await searchParams;
+}: { searchParams: Promise<{ tabla?: string; tipo?: string; ias?: string }> }) {
+  const { tabla, tipo, ias } = await searchParams;
+  const sinIas = ias === 'no';
   const esF1 = tabla === 'f1';
   const esMedallero = tabla === 'podios';
   const esBoosts = tabla === 'boosts';
@@ -78,15 +80,51 @@ export default async function Clasificacion({
       supabase.from('campeonato_f1').select('*'),
       supabase.from('medallero').select('*'),
       supabase.from('gps').select('id, ronda, nombre, slug, estado').order('ronda'),
-      supabase.from('posiciones_gp').select('participante, gp_id, medalla'),
+      supabase.from('posiciones_gp').select('participante, gp_id, medalla, total_gp'),
       // RLS sólo deja ver los comodines ajenos una vez cerrada su ronda,
       // así que un boost de la ronda en curso no se le filtra a nadie.
       supabase.from('comodines').select('participante, tipo, gp_id'),
       supabase.from('puntajes').select('participante, gp_id, puntos').eq('sesion', 'gp'),
     ]);
 
+  // Sin IAs: cada ronda se reordena sólo entre humanos, como si las IAs
+  // no hubieran corrido, con `clasificarGP`, la misma función que reparte
+  // medallas y puntos F1 en la tabla general, así que empates y escalas
+  // son idénticos. Lo que no depende del rival -el puntaje de cada sesión
+  // y el boost- no cambia.
+  const filasAcum = (acumulado.data ?? []) as FilaAcumulado[];
+  const humanos = new Set(filasAcum.filter((f) => f.tipo === 'humano').map((f) => f.participante));
+
+  const porRonda = new Map<number, { participante: string; total_gp: number }[]>();
+  (posiciones ?? []).forEach((p) => {
+    if (!humanos.has(p.participante)) return;
+    const lista = porRonda.get(p.gp_id) ?? [];
+    lista.push({ participante: p.participante, total_gp: p.total_gp });
+    porRonda.set(p.gp_id, lista);
+  });
+  const posHumanas = [...porRonda].flatMap(([gp_id, lista]) =>
+    clasificarGP(lista).map((f) => ({ ...f, gp_id })));
+
+  const CERO = { medallas: 0, f1: 0, oros: 0, platas: 0, bronces: 0, cuartos: 0, victorias: 0, podios: 0, enPuntos: 0 };
+  const entreHumanos = new Map<string, typeof CERO>();
+  posHumanas.forEach((p) => {
+    const a = { ...(entreHumanos.get(p.participante) ?? CERO) };
+    a.medallas += p.medalla;
+    a.f1 += p.puntos_f1;
+    if (p.medalla === 3) a.oros++;
+    if (p.medalla === 2) a.platas++;
+    if (p.medalla === 1) a.bronces++;
+    if (p.posicion === 4) a.cuartos++;
+    if (p.posicion === 1) a.victorias++;
+    if (p.posicion <= 3) a.podios++;
+    if (p.puntos_f1 > 0) a.enPuntos++;
+    entreHumanos.set(p.participante, a);
+  });
+  const de = (n: string) => entreHumanos.get(n) ?? CERO;
+
   const medallaDe = new Map<string, number>();
-  posiciones?.forEach((p) => medallaDe.set(`${p.participante}|${p.gp_id}`, p.medalla));
+  (sinIas ? posHumanas : posiciones ?? [])
+    .forEach((p) => medallaDe.set(`${p.participante}|${p.gp_id}`, p.medalla));
 
   // El boost duplica la sesión de Gran Premio, así que lo que sumó es
   // exactamente el puntaje de esa sesión: se cobra una segunda vez.
@@ -103,6 +141,7 @@ export default async function Clasificacion({
       // distingue de una ronda que aún no se corrió, que es `undefined`.
       puntos: c.tipo === 'cambio' ? null : puntajeGpDe.get(`${c.participante}|${c.gp_id}`),
     }))
+    .filter((b) => !sinIas || humanos.has(b.participante))
     .sort((a, b) => (b.puntos ?? -1) - (a.puntos ?? -1));
 
   const filtroTipo = tipo === 'boost' || tipo === 'boost_ciegas' || tipo === 'cambio' ? tipo : null;
@@ -130,17 +169,45 @@ export default async function Clasificacion({
 
   const desempate = (a: Fila, b: Fila) => a.participante.localeCompare(b.participante);
 
+  const datosAcum: FilaAcumulado[] = sinIas
+    ? filasAcum.filter((f) => humanos.has(f.participante)).map((f) => {
+        const a = de(f.participante);
+        return {
+          ...f,
+          puntos_medallas: a.medallas,
+          total: f.puntos_sesiones + a.medallas + f.puntos_boost,
+          oros: a.oros, platas: a.platas, bronces: a.bronces, cuartos: a.cuartos,
+        };
+      })
+    : filasAcum;
+
+  const datosF1: FilaF1[] = sinIas
+    ? [...humanos].map((n) => {
+        const a = de(n);
+        return { participante: n, tipo: 'humano', puntos: a.f1, victorias: a.victorias,
+                 podios: a.podios, rondas_en_puntos: a.enPuntos };
+      })
+    : (campeonato.data ?? []) as FilaF1[];
+
+  const datosMedallero: FilaMedallero[] = sinIas
+    ? [...humanos].map((n) => {
+        const a = de(n);
+        return { participante: n, tipo: 'humano', oros: a.oros, platas: a.platas,
+                 bronces: a.bronces, cuartos: a.cuartos, podios: a.podios };
+      })
+    : (medallero.data ?? []) as FilaMedallero[];
+
   const filas: Fila[] = esMedallero
-    ? [...((medallero.data ?? []) as FilaMedallero[])]
+    ? [...datosMedallero]
         .sort((a, b) => porMedallas(a, b) || desempate(a, b))
     : esF1
-      ? [...((campeonato.data ?? []) as FilaF1[])].sort((a, b) =>
+      ? [...datosF1].sort((a, b) =>
           b.puntos - a.puntos
           || b.victorias - a.victorias
           || b.podios - a.podios
           || desempate(a, b))
       // Empate a puntos en el acumulado: manda el medallero.
-      : [...((acumulado.data ?? []) as FilaAcumulado[])].sort((a, b) =>
+      : [...datosAcum].sort((a, b) =>
           b.total - a.total || porMedallas(a, b) || desempate(a, b));
 
   const valorDe = (f: Fila) =>
@@ -167,19 +234,39 @@ export default async function Clasificacion({
         ? 'Escala de la F1 según la posición de cada ronda: 25-18-15-12-10-8-6-4-2-1.'
         : 'Todo lo acertado, más las medallas de ronda y el boost.';
 
+  // El filtro de IAs viaja con la pestaña, para no perderlo al cambiar.
+  const con = (base: string, quitarIas = !sinIas) =>
+    quitarIas ? base : `${base}${base.includes('?') ? '&' : '?'}ias=no`;
+  const aqui = tabla
+    ? `/?tabla=${tabla}${esBoosts && filtroTipo ? `&tipo=${filtroTipo}` : ''}`
+    : '/';
+
   return (
     <>
-      <p className="rotulo">Temporada 2026 · {disputadas} rondas disputadas</p>
+      <p className="rotulo">
+        Temporada 2026 · {disputadas} rondas disputadas{sinIas && ' · sin IAs'}
+      </p>
       <h1 className="titulo">{titulo}</h1>
       <p className="subtitulo">{subtitulo}</p>
 
-      <nav className="nav" style={{ marginBottom: 22 }}>
-        <a href="/" aria-current={!esF1 && !esMedallero ? 'page' : undefined}>Acumulado</a>
-        <a href="/?tabla=f1" aria-current={esF1 ? 'page' : undefined}>Puntos F1</a>
-        <a href="/?tabla=podios" aria-current={esMedallero ? 'page' : undefined}>Podios</a>
-        <a href="/?tabla=boosts" aria-current={esBoosts ? 'page' : undefined}>Comodines</a>
+      <nav className="nav" style={{ marginBottom: 14 }}>
+        <a href={con('/')} aria-current={!esF1 && !esMedallero && !esBoosts ? 'page' : undefined}>Acumulado</a>
+        <a href={con('/?tabla=f1')} aria-current={esF1 ? 'page' : undefined}>Puntos F1</a>
+        <a href={con('/?tabla=podios')} aria-current={esMedallero ? 'page' : undefined}>Podios</a>
+        <a href={con('/?tabla=boosts')} aria-current={esBoosts ? 'page' : undefined}>Comodines</a>
         <a href="/gp">Por ronda</a>
       </nav>
+
+      <div className="filtros" style={{ marginBottom: 22 }}>
+        <a href={con(aqui, true)} aria-current={!sinIas ? 'page' : undefined}
+           style={!sinIas ? { color: 'var(--texto)', borderColor: 'currentColor' } : undefined}>
+          Todos
+        </a>
+        <a href={con(aqui, false)} aria-current={sinIas ? 'page' : undefined}
+           style={sinIas ? { color: 'var(--texto)', borderColor: 'currentColor' } : undefined}>
+          Sin IAs
+        </a>
+      </div>
 
       {esBoosts ? (
         <>
@@ -189,7 +276,7 @@ export default async function Clasificacion({
             const n = f.valor ? todosLosBoosts.filter((b) => b.tipo === f.valor).length : todosLosBoosts.length;
             return (
               <a key={f.rotulo}
-                 href={f.valor ? `/?tabla=boosts&tipo=${f.valor}` : '/?tabla=boosts'}
+                 href={con(f.valor ? `/?tabla=boosts&tipo=${f.valor}` : '/?tabla=boosts')}
                  aria-current={activo ? 'page' : undefined}
                  style={activo ? { color: f.color, borderColor: 'currentColor' } : undefined}>
                 {f.rotulo} <span className="cuenta">{n}</span>
