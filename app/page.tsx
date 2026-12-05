@@ -1,5 +1,6 @@
 import { clienteServidor } from '@/lib/supabase';
 import { clasificarGP } from '@/lib/puntaje';
+import FiltroIas, { conFiltro } from '@/components/FiltroIas';
 
 export const revalidate = 60;
 
@@ -224,7 +225,7 @@ export default async function Clasificacion({
     ? <>Los<br />comodines</>
     : esMedallero
       ? <>El<br />medallero</>
-      : esF1 ? <>Campeonato<br />paralelo</> : <>La tabla<br />no miente</>;
+      : esF1 ? <>Campeonato<br />paralelo</> : <>Clasificación<br />general</>;
 
   const subtitulo = esBoosts
     ? 'Lo que sumó cada comodín quemado.'
@@ -235,8 +236,7 @@ export default async function Clasificacion({
         : 'Todo lo acertado, más las medallas de ronda y el boost.';
 
   // El filtro de IAs viaja con la pestaña, para no perderlo al cambiar.
-  const con = (base: string, quitarIas = !sinIas) =>
-    quitarIas ? base : `${base}${base.includes('?') ? '&' : '?'}ias=no`;
+  const con = (base: string) => conFiltro(base, sinIas);
   const aqui = tabla
     ? `/?tabla=${tabla}${esBoosts && filtroTipo ? `&tipo=${filtroTipo}` : ''}`
     : '/';
@@ -254,19 +254,10 @@ export default async function Clasificacion({
         <a href={con('/?tabla=f1')} aria-current={esF1 ? 'page' : undefined}>Puntos F1</a>
         <a href={con('/?tabla=podios')} aria-current={esMedallero ? 'page' : undefined}>Podios</a>
         <a href={con('/?tabla=boosts')} aria-current={esBoosts ? 'page' : undefined}>Comodines</a>
-        <a href="/gp">Por ronda</a>
+        <a href={con('/gp')}>Por ronda</a>
       </nav>
 
-      <div className="filtros" style={{ marginBottom: 22 }}>
-        <a href={con(aqui, true)} aria-current={!sinIas ? 'page' : undefined}
-           style={!sinIas ? { color: 'var(--texto)', borderColor: 'currentColor' } : undefined}>
-          Todos
-        </a>
-        <a href={con(aqui, false)} aria-current={sinIas ? 'page' : undefined}
-           style={sinIas ? { color: 'var(--texto)', borderColor: 'currentColor' } : undefined}>
-          Sin IAs
-        </a>
-      </div>
+      <FiltroIas sinIas={sinIas} todos={aqui} soloHumanos={conFiltro(aqui, true)} />
 
       {esBoosts ? (
         <>
@@ -349,7 +340,7 @@ export default async function Clasificacion({
                     <a
                       key={g.id}
                       className="bloque"
-                      href={`/gp/${slugDe.get(g.id)}`}
+                      href={con(`/gp/${slugDe.get(g.id)}`)}
                       data-medalla={m ?? 0}
                       data-jugado={g.estado === 'finalizado' ? 'si' : 'no'}
                       title={`${g.nombre}${m ? ` · ${m === 3 ? '1º' : m === 2 ? '2º' : '3º'} de la ronda` : ''}`}

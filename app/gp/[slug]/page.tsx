@@ -1,5 +1,7 @@
 import { clienteServidor } from '@/lib/supabase';
 import { notFound } from 'next/navigation';
+import { clasificarGP } from '@/lib/puntaje';
+import FiltroIas from '@/components/FiltroIas';
 
 export const revalidate = 60;
 
@@ -15,18 +17,28 @@ const ETIQUETAS: Record<string, string> = {
   dnf_dsq: 'Abandonos',
 };
 
-export default async function DetalleGP({ params }: { params: Promise<{ slug: string }> }) {
+export default async function DetalleGP({
+  params, searchParams,
+}: { params: Promise<{ slug: string }>; searchParams: Promise<{ ias?: string }> }) {
   const { slug } = await params;
+  const sinIas = (await searchParams).ias === 'no';
   const supabase = await clienteServidor();
 
   const { data: gp } = await supabase.from('gps').select('*').eq('slug', slug).maybeSingle();
   if (!gp) notFound();
 
-  const [{ data: puntajes }, { data: posiciones }, { data: comodines }] = await Promise.all([
+  const [{ data: puntajes }, { data: posiciones }, { data: comodines }, { data: participantes }] = await Promise.all([
     supabase.from('puntajes').select('participante, sesion, puntos, detalle').eq('gp_id', gp.id),
     supabase.from('posiciones_gp').select('*').eq('gp_id', gp.id).order('posicion'),
     supabase.from('comodines').select('participante, tipo').eq('gp_id', gp.id),
+    supabase.from('participantes').select('nombre, tipo'),
   ]);
+
+  // Sin IAs, la ronda se reordena sólo entre humanos con la misma función
+  // que la tabla general: quien quedó detrás de una IA sube, y con él su
+  // medalla y sus puntos F1.
+  const humanos = new Set((participantes ?? []).filter((p) => p.tipo === 'humano').map((p) => p.nombre));
+  const cuenta = (n: string) => !sinIas || humanos.has(n);
 
   const soloGp = (puntajes ?? []).filter((p) => p.sesion === 'gp');
   const detalleDe = new Map(soloGp.map((p) => [p.participante, p.detalle]));
@@ -51,18 +63,24 @@ export default async function DetalleGP({ params }: { params: Promise<{ slug: st
 
   const filas = provisional
     ? [...totalPorParticipante]
+        .filter(([participante]) => cuenta(participante))
         .map(([participante, total_gp]) => ({
           participante, total_gp,
           posicion: 0, medalla: 0, puntos_f1: 0,
         }))
         .sort((a, b) => b.total_gp - a.total_gp || a.participante.localeCompare(b.participante))
         .map((f, i) => ({ ...f, posicion: i + 1 }))
-    : posiciones!;
+    : sinIas
+      ? clasificarGP(posiciones!.filter((p) => cuenta(p.participante))
+          .map((p) => ({ participante: p.participante as string, total_gp: p.total_gp as number })))
+      : posiciones!;
 
   return (
     <>
       <p className="rotulo">Ronda {gp.ronda} · {gp.circuito} · {gp.tipo === 'sprint' ? 'fin de semana sprint' : 'formato normal'}</p>
       <h1 className="titulo">{gp.nombre}</h1>
+
+      <FiltroIas sinIas={sinIas} todos={`/gp/${slug}`} soloHumanos={`/gp/${slug}?ias=no`} />
 
       {provisional && filas.length > 0 && (
         <div className="aviso">

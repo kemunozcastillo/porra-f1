@@ -1,25 +1,36 @@
 import { clienteServidor } from '@/lib/supabase';
+import { clasificarGP } from '@/lib/puntaje';
+import FiltroIas, { conFiltro } from '@/components/FiltroIas';
 
 export const revalidate = 60;
 export const metadata = { title: 'Por ronda · Porra F1' };
 
-  type Posicion = {
+type Posicion = {
   participante: string; gp_id: number;
   total_gp: number; posicion: number; medalla: number; puntos_f1: number;
 };
 
-export default async function PorRonda() {
+export default async function PorRonda({
+  searchParams,
+}: { searchParams: Promise<{ ias?: string }> }) {
+  const sinIas = (await searchParams).ias === 'no';
   const supabase = await clienteServidor();
 
-  const [{ data: gps }, { data: posiciones }, { data: comodines }, { data: puntajes }] = await Promise.all([
+  const [{ data: gps }, { data: posiciones }, { data: comodines }, { data: puntajes }, { data: participantes }] = await Promise.all([
     supabase.from('gps').select('id, ronda, nombre, slug, tipo, estado, carrera_at').order('ronda'),
     supabase.from('posiciones_gp').select('participante, gp_id, total_gp, posicion, medalla, puntos_f1'),
     supabase.from('comodines').select('participante, tipo, gp_id'),
     supabase.from('puntajes').select('participante, gp_id, puntos'),
+    supabase.from('participantes').select('nombre, tipo'),
   ]);
+
+  const humanos = new Set((participantes ?? []).filter((p) => p.tipo === 'humano').map((p) => p.nombre));
+  const cuenta = (n: string) => !sinIas || humanos.has(n);
+  const enlace = (href: string) => conFiltro(href, sinIas);
 
   const comodinesDe = new Map<number, { participante: string; tipo: string }[]>();
   (comodines ?? []).forEach((c) => {
+    if (!cuenta(c.participante)) return;
     const lista = comodinesDe.get(c.gp_id) ?? [];
     lista.push({ participante: c.participante as string, tipo: c.tipo as string });
     comodinesDe.set(c.gp_id, lista);
@@ -27,10 +38,18 @@ export default async function PorRonda() {
 
   const porGp = new Map<number, Posicion[]>();
   (posiciones ?? []).forEach((p) => {
+    if (!cuenta(p.participante)) return;
     const lista = porGp.get(p.gp_id) ?? [];
     lista.push(p as Posicion);
     porGp.set(p.gp_id, lista);
   });
+  // Sin IAs, cada ronda se reordena sólo entre humanos, con la misma
+  // función que reparte medallas y puntos F1 en la tabla general.
+  if (sinIas) {
+    porGp.forEach((lista, gpId) => {
+      porGp.set(gpId, clasificarGP(lista).map((f) => ({ ...f, gp_id: gpId })));
+    });
+  }
   porGp.forEach((l) => l.sort((a, b) => a.posicion - b.posicion));
 
   // Una ronda con sólo la clasificación cargada no tiene posiciones -el
@@ -39,7 +58,7 @@ export default async function PorRonda() {
   const provisionalDe = new Map<number, Posicion[]>();
   const acumulado = new Map<number, Map<string, number>>();
   (puntajes ?? []).forEach((p) => {
-    if (porGp.has(p.gp_id)) return;
+    if (porGp.has(p.gp_id) || !cuenta(p.participante)) return;
     const porNombre = acumulado.get(p.gp_id) ?? new Map<string, number>();
     porNombre.set(p.participante, (porNombre.get(p.participante) ?? 0) + p.puntos);
     acumulado.set(p.gp_id, porNombre);
@@ -64,12 +83,15 @@ export default async function PorRonda() {
         El puntaje de cada fin de semana y los puntos F1 que repartió.
       </p>
 
-      <nav className="nav" style={{ marginBottom: 22 }}>
-        <a href="/">Acumulado</a>
-        <a href="/?tabla=f1">Puntos F1</a>
-        <a href="/?tabla=podios">Podios</a>
-        <a href="/gp" aria-current="page">Por ronda</a>
+      <nav className="nav" style={{ marginBottom: 14 }}>
+        <a href={enlace('/')}>Acumulado</a>
+        <a href={enlace('/?tabla=f1')}>Puntos F1</a>
+        <a href={enlace('/?tabla=podios')}>Podios</a>
+        <a href={enlace('/?tabla=boosts')}>Comodines</a>
+        <a href={enlace('/gp')} aria-current="page">Por ronda</a>
       </nav>
+
+      <FiltroIas sinIas={sinIas} todos="/gp" soloHumanos="/gp?ias=no" />
 
       {(gps ?? []).map((g) => {
         const definitiva = porGp.get(g.id);
@@ -81,7 +103,7 @@ export default async function PorRonda() {
               Ronda {g.ronda} · {fecha(g.carrera_at)}
               {g.tipo === 'sprint' && ' · sprint'}
             </label>
-            <a href={`/gp/${g.slug}`} style={{ display: 'block', marginBottom: tabla.length ? 12 : 0 }}>
+            <a href={enlace(`/gp/${g.slug}`)} style={{ display: 'block', marginBottom: tabla.length ? 12 : 0 }}>
               <strong style={{ fontFamily: 'var(--display)', fontSize: 22, textTransform: 'uppercase' }}>
                 {g.nombre}
               </strong>
@@ -115,7 +137,7 @@ export default async function PorRonda() {
                       : `${tabla.length} participantes puntuados`}
                   </span>
                   <span className="puntos" style={{ fontWeight: 400 }}>
-                    <a href={`/gp/${g.slug}`}>ver todo</a>
+                    <a href={enlace(`/gp/${g.slug}`)}>ver todo</a>
                   </span>
                 </div>
                 {(comodinesDe.get(g.id) ?? []).map((c) => (

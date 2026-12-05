@@ -2,9 +2,11 @@ import './globals.css';
 import type { Metadata } from 'next';
 import { clienteServidor } from '@/lib/supabase';
 
+// Sin descripción a propósito: la vista previa del enlace muestra sólo
+// el nombre.
 export const metadata: Metadata = {
-  title: 'Porra F1 — Niniers',
-  description: 'Sin dinero de por medio. Solo honor.',
+  title: 'Porra F1',
+  openGraph: { title: 'Porra F1', siteName: 'Porra F1' },
 };
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
