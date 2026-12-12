@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { createClient } from '@supabase/supabase-js';
+import { ESQUEMA } from './esquema';
 
 const url  = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -12,6 +13,7 @@ export type CookieAEscribir = { name: string; value: string; options?: CookieOpt
 export async function clienteServidor() {
   const store = await cookies();
   return createServerClient(url, anon, {
+    db: { schema: ESQUEMA },
     cookies: {
       getAll: () => store.getAll(),
       setAll: (lista: CookieAEscribir[]) => {
@@ -31,6 +33,7 @@ export async function clienteServidor() {
  */
 export function clienteAdmin() {
   return createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    db: { schema: ESQUEMA },
     auth: { persistSession: false },
   });
 }
