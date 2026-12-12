@@ -162,8 +162,15 @@ db/03_datos.sql         → calendario, participantes, resultados, pronósticos 
 db/04_campeonato_f1.sql → vista de la segunda tabla
 ```
 
-Corré los tres, en ese orden. `db/02_admin.sql` no se ejecuta: son consultas sueltas
-de mantenimiento para tener a mano.
+Corré los tres, en ese orden, y después los numerados del `05` al `10`, también en
+orden: son los cambios hechos durante la temporada. El `08` va solo, en su propia
+ejecución, porque añade un valor a un enum que el `09` usa. `db/02_admin.sql` no se
+ejecuta: son consultas sueltas de mantenimiento para tener a mano.
+
+El `10` mueve todo de `public` al esquema `porra`: el proyecto de Supabase aloja
+varias apps, una por esquema. Después hay que añadir `porra` en **Project Settings →
+Data API → Exposed schemas**, o la API no lo ve. La app apunta a ese esquema desde
+`lib/esquema.ts`.
 
 > **Alternativa:** si preferís [Neon](https://neon.tech), el esquema funciona igual salvo
 > las políticas RLS que dependen de `auth.uid()` y la tabla `perfiles` que referencia
