@@ -68,8 +68,8 @@ alter default privileges in schema porra grant all on routines  to anon, authent
 
 commit;
 
--- Comprobación: debería devolver los 20 objetos en `porra` y nada de la
--- Porra en `public`.
+-- Comprobación: debería devolver los 22 objetos en `porra`, con las dos
+-- secuencias, y nada de la Porra en `public`.
 select n.nspname as esquema, c.relkind as tipo, c.relname as nombre
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
  where n.nspname in ('public', 'porra') and c.relkind in ('r', 'v', 'S')
