@@ -9,9 +9,7 @@ los puntajes cuando se publica el resultado oficial y la clasificación se actua
 
 **Demo:** [porra-f1.vercel.app](https://porra-f1.vercel.app/)
 
-<!-- Agregar una captura de la clasificación:
-![Clasificación](docs/captura-clasificacion.png)
--->
+![Clasificación general](docs/captura-clasificacion.png)
 
 ---
 
@@ -25,7 +23,7 @@ los puntajes cuando se publica el resultado oficial y la clasificación se actua
 - **Fines de semana con sprint**: el mismo pronóstico se puntúa dos veces, con una escala
   reducida para el sprint.
 - **Comodines** por temporada (boost y boost a ciegas), cada uno con su propio plazo.
-- **Participantes IA**: ChatGPT, Grok y Gemini compiten como un jugador más. El panel genera
+- **Participantes IA**: Claude, ChatGPT, Grok y Gemini compiten como un jugador más. El panel genera
   las instrucciones y la plantilla JSON para cada modelo, valida la respuesta y la guarda.
   Además hay un bot de referencia, *Réplica*, que repite el resultado de la ronda anterior.
   La clasificación se puede filtrar para ver solo a los humanos.
